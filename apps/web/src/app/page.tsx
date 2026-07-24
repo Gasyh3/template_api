@@ -22,9 +22,11 @@ export default function HomePage() {
     fetch(`${API_URL}/api/items`)
       .then((res) => {
         if (!res.ok) throw new Error(`API a repondu ${res.status}`);
-        return res.json() as Promise<{ items: Item[] }>;
+        // apps/api renvoie l'enveloppe paginee { data, meta } (factory CRUD
+        // generique, voir README) : seul `data` est utilise ici.
+        return res.json() as Promise<{ data: Item[] }>;
       })
-      .then((data) => setItems(data.items))
+      .then((body) => setItems(body.data))
       .catch((err: unknown) => setError(err instanceof Error ? err.message : "Erreur inconnue"));
   }
 
