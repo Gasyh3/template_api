@@ -1,0 +1,41 @@
+{
+  "name": "devops-template",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Template DevOps reutilisable : Next.js (web) + API Node/TS + PostgreSQL, deploiement Docker sur VPS via GitHub Actions.",
+  "workspaces": [
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "dev": "docker compose -f docker-compose.dev.yml up --build",
+    "dev:down": "docker compose -f docker-compose.dev.yml down -v",
+    "build": "npm run build --workspace apps/web && npm run build --workspace apps/api",
+    "test": "npm run test --workspace apps/web && npm run test --workspace apps/api",
+    "lint": "npm run lint --workspace apps/web && npm run lint --workspace apps/api",
+    "typecheck": "npm run typecheck --workspace apps/web && npm run typecheck --workspace apps/api",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "migrate": "npm run migrate:deploy --workspace apps/api",
+    "up": "docker compose up -d",
+    "down": "docker compose down",
+    "deploy": "bash scripts/deploy.sh",
+    "rollback": "bash scripts/rollback.sh",
+    "logs": "docker compose logs -f --tail=200"
+  },
+  "devDependencies": {
+    "prettier": "^3.3.3"
+  },
+  "allowScripts": {
+    "esbuild@0.28.1": true,
+    "esbuild@0.21.5": true,
+    "sharp@0.34.5": true,
+    "unrs-resolver@1.12.2": true,
+    "fsevents@2.3.3": true,
+    "@prisma/client@6.19.3": true,
+    "@prisma/engines@6.19.3": true,
+    "prisma@6.19.3": true
+  }
+}

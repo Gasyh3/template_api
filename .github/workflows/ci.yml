@@ -1,0 +1,167 @@
+# ==============================================================================
+# CI — valide chaque push/PR : lint, types, tests, coherence des migrations
+# Prisma, syntaxe des scripts bash + Caddyfile, et build Docker des deux
+# images (sans les pousser). Rien n'est deploye ici, voir deploy.yml pour la CD.
+# ==============================================================================
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+# Annule les runs precedents du meme PR/branche quand un nouveau push arrive,
+# pour ne pas gaspiller des minutes CI sur du code deja obsolete.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Version epinglee, identique a celle des images Docker (voir Dockerfiles),
+  # pour que "ca marche en CI" garantisse "ca marche en prod".
+  NODE_VERSION: "22.12.0"
+
+jobs:
+  api:
+    name: API — lint, types, tests, migrations
+    runs-on: ubuntu-24.04
+    services:
+      # Base de test ephemere : sert a valider que les migrations committees
+      # s'appliquent proprement sur une base VIERGE (pas de derive silencieuse
+      # entre prisma/schema.prisma et prisma/migrations/).
+      postgres:
+        image: postgres:16.4-alpine
+        env:
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci_password
+          POSTGRES_DB: ci_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci_user -d ci_db"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://ci_user:ci_password@localhost:5432/ci_db?schema=public
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4.2.2
+
+      - name: Setup Node
+        uses: actions/setup-node@v4.0.4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Installe les dependances (monorepo complet, necessaire aux workspaces)
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint --workspace apps/api
+
+      - name: Type-check
+        run: npm run typecheck --workspace apps/api
+
+      - name: Tests unitaires
+        run: npm run test --workspace apps/api
+
+      - name: Valide la syntaxe et la coherence du schema Prisma
+        run: npm run prisma:validate --workspace apps/api
+
+      - name: Applique les migrations sur une base vierge
+        run: npm run migrate:deploy --workspace apps/api
+
+      - name: Verifie l'idempotence (rejouer les migrations ne doit rien casser)
+        run: npm run migrate:deploy --workspace apps/api
+
+      - name: Verifie qu'aucune migration n'est en attente (schema.prisma en avance sur prisma/migrations)
+        run: npm run migrate:status --workspace apps/api
+
+  web:
+    name: Web — lint, types, tests, build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4.2.2
+
+      - name: Setup Node
+        uses: actions/setup-node@v4.0.4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Installe les dependances (monorepo complet, necessaire aux workspaces)
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint --workspace apps/web
+
+      - name: Type-check
+        run: npm run typecheck --workspace apps/web
+
+      - name: Tests unitaires
+        run: npm run test --workspace apps/web
+
+      - name: Build de production
+        # Valeur factice : ce build ne sert qu'a verifier que `next build`
+        # reussit. La vraie valeur de prod est fournie en --build-arg lors du
+        # build Docker (voir deploy.yml), pas ici.
+        env:
+          NEXT_PUBLIC_API_URL: https://api.example.com
+        run: npm run build --workspace apps/web
+
+  scripts-and-caddy:
+    name: Scripts bash + Caddyfile
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4.2.2
+
+      - name: Verifie la syntaxe de tous les scripts (bash -n)
+        run: |
+          for f in scripts/*.sh; do
+            echo "-- $f --"
+            bash -n "$f"
+          done
+
+      - name: Valide le Caddyfile (caddy validate, avec des valeurs factices pour {$DOMAIN} etc.)
+        # Mêmes valeurs factices que le job "web" ci-dessus : seule la
+        # validite syntaxique/semantique de la config est verifiee ici.
+        run: |
+          docker run --rm -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            -e DOMAIN=example.com -e API_DOMAIN=api.example.com -e ACME_EMAIL=ci@example.com \
+            -e WEB_PORT=3000 -e API_PORT=4000 \
+            caddy:2.8.4-alpine caddy validate --config /etc/caddy/Caddyfile
+
+  docker-build:
+    name: Docker build (${{ matrix.app }})
+    runs-on: ubuntu-24.04
+    needs: [api, web]
+    strategy:
+      matrix:
+        include:
+          - app: api
+            dockerfile: apps/api/Dockerfile
+            build_args: ""
+          - app: web
+            dockerfile: apps/web/Dockerfile
+            # Valeur factice : seule la REUSSITE du build est verifiee en CI.
+            # La vraie valeur est fournie par deploy.yml via un GitHub Secret.
+            build_args: "NEXT_PUBLIC_API_URL=https://api.example.com"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4.2.2
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3.7.1
+
+      - name: Build (sans push) avec cache GitHub Actions
+        uses: docker/build-push-action@v6.9.0
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          push: false
+          build-args: ${{ matrix.build_args }}
+          cache-from: type=gha,scope=${{ matrix.app }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.app }}

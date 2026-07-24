@@ -1,0 +1,30 @@
+# ==============================================================================
+# .dockerignore — s'applique aux DEUX builds (apps/web/Dockerfile et
+# apps/api/Dockerfile). Les deux sont construits avec un contexte = racine du
+# repo ("docker build -f apps/<app>/Dockerfile ."), necessaire pour que npm
+# workspaces resolve le package.json/package-lock.json racine. Docker ne lit
+# le .dockerignore qu'a la racine du contexte, d'ou un seul fichier ici plutot
+# qu'un par app.
+# ==============================================================================
+
+node_modules
+**/node_modules
+**/.next
+**/dist
+**/coverage
+
+.git
+.github
+.vscode
+.idea
+
+.env
+.env.*
+!.env.example
+
+*.log
+npm-debug.log*
+
+scripts
+docs
+README.md

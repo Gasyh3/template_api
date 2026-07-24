@@ -1,0 +1,23 @@
+// ==============================================================================
+// schema.prisma — Schema d'exemple (a remplacer par ton propre modele de
+// donnees). Prouve le flux complet : migration -> client genere -> lecture/
+// ecriture depuis l'API -> affichage cote web.
+// ==============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// Entite de demonstration exposee par GET/POST /api/items.
+model Item {
+  id        String   @id @default(uuid())
+  label     String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("items")
+}

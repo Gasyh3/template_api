@@ -1,0 +1,95 @@
+# ==============================================================================
+# docker-compose.dev.yml — Stack de DEVELOPPEMENT LOCAL avec hot-reload.
+#
+# Contrairement a docker-compose.yml (prod), ici on construit les conteneurs
+# a partir des sources locales montees en volume : toute modification de
+# code est reprise a la volee (tsx watch pour l'API, `next dev` pour le web).
+#
+# Lancement : `docker compose -f docker-compose.dev.yml up --build`
+#             (ou plus simplement : `npm run dev` / `make dev`)
+# Arret     : `npm run dev:down` (supprime aussi les volumes node_modules)
+# ==============================================================================
+
+services:
+  postgres:
+    image: postgres:16.4-alpine
+    container_name: ${PROJECT_NAME:-devops-template}-postgres-dev
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-app_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_in_local_env}
+      POSTGRES_DB: ${POSTGRES_DB:-app_db}
+    ports:
+      # Expose Postgres sur l'hote uniquement en dev, pour pouvoir s'y
+      # connecter avec un client SQL local (TablePlus, psql, DBeaver...).
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data_dev:/var/lib/postgresql/data
+    networks:
+      - app_network_dev
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-app_user} -d ${POSTGRES_DB:-app_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  api:
+    image: node:22.12.0-alpine3.20
+    container_name: ${PROJECT_NAME:-devops-template}-api-dev
+    working_dir: /workspace
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: development
+      PORT: ${API_PORT:-4000}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-app_user}:${POSTGRES_PASSWORD:-change_me_in_local_env}@postgres:5432/${POSTGRES_DB:-app_db}?schema=public
+      API_CORS_ORIGIN: http://localhost:${WEB_PORT:-3000}
+    ports:
+      - "${API_PORT:-4000}:4000"
+    volumes:
+      - ./:/workspace
+      # node_modules dedie au conteneur : evite les conflits de binaires
+      # natifs entre l'hote (macOS/Windows) et l'image Linux du conteneur.
+      - api_node_modules_dev:/workspace/node_modules
+    # 1) installe les dependances du monorepo, 2) applique les migrations
+    # Prisma en attente (idempotent, jamais destructif), 3) demarre le
+    # serveur en mode watch.
+    command: >
+      sh -c "npm install &&
+             npm run migrate:deploy --workspace apps/api &&
+             npm run dev --workspace apps/api"
+    networks:
+      - app_network_dev
+
+  web:
+    image: node:22.12.0-alpine3.20
+    container_name: ${PROJECT_NAME:-devops-template}-web-dev
+    working_dir: /workspace
+    depends_on:
+      - api
+    environment:
+      NODE_ENV: development
+      # Cote navigateur, "api" (nom de service docker) n'est pas resolvable :
+      # on pointe donc vers le port publie sur l'hote.
+      NEXT_PUBLIC_API_URL: http://localhost:${API_PORT:-4000}
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    volumes:
+      - ./:/workspace
+      - web_node_modules_dev:/workspace/node_modules
+      - web_next_cache_dev:/workspace/apps/web/.next
+    command: sh -c "npm install && npm run dev --workspace apps/web"
+    networks:
+      - app_network_dev
+
+networks:
+  app_network_dev:
+    driver: bridge
+
+volumes:
+  postgres_data_dev:
+  api_node_modules_dev:
+  web_node_modules_dev:
+  web_next_cache_dev:

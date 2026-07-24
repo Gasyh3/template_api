@@ -1,0 +1,47 @@
+# Dependencies
+node_modules/
+.pnp/
+.pnp.js
+
+# Env files (never commit secrets)
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Next.js
+apps/web/.next/
+apps/web/out/
+apps/web/next-env.d.ts
+
+# TypeScript build output
+apps/api/dist/
+*.tsbuildinfo
+
+# Prisma
+apps/api/prisma/dev.db
+apps/api/prisma/dev.db-journal
+
+# Logs
+*.log
+npm-debug.log*
+logs/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editors
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# Test / coverage
+coverage/
+
+# Dumps Postgres produits par scripts/backup.sh (jamais commite : peut
+# contenir des donnees de production)
+backups/
+
+# Etat runtime du VPS (ecrit par scripts/deploy.sh et scripts/rollback.sh)
+.deployed_tag

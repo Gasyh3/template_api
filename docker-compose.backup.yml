@@ -1,0 +1,53 @@
+# ==============================================================================
+# docker-compose.backup.yml — mode ALTERNATIF (optionnel) de planification des
+# backups Postgres, sous forme de service docker compose plutot que de cron
+# sur l'hote (mode par defaut, installe par scripts/setup-vps.sh).
+#
+# A activer manuellement si tu preferes que tout soit pilote par docker
+# compose plutot que par le cron systeme du VPS (ex: VPS sans acces cron,
+# preference d'equipe pour tout garder dans les fichiers du repo) :
+#
+#   docker compose -f docker-compose.yml -f docker-compose.backup.yml up -d backup
+#
+# Si tu actives ce mode, desactive le cron correspondant : relance
+# scripts/setup-vps.sh avec ENABLE_BACKUP_CRON=false, ou retire manuellement
+# la ligne crontab installee (voir setup-vps.sh) — sinon les deux mecanismes
+# tourneraient en parallele.
+#
+# Ce service n'utilise PAS `docker compose exec` (pas d'acces au socket
+# docker, delibere : monter /var/run/docker.sock dans un conteneur est un
+# risque de securite disproportionne pour un simple cron de backup). Il se
+# connecte directement a `postgres:5432` sur le reseau docker, via le meme
+# scripts/backup.sh (qui detecte ce contexte, voir ce fichier).
+# ==============================================================================
+
+services:
+  backup:
+    image: postgres:16.4-alpine
+    container_name: ${PROJECT_NAME:-devops-template}-backup
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      PGHOST: postgres
+      BACKUP_DIR: /backups
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-7}
+    volumes:
+      - ./backups:/backups
+      - ./scripts/backup.sh:/usr/local/bin/backup.sh:ro
+    # Pas de crond dans l'image postgres:alpine : boucle simple, suffisante
+    # pour un backup quotidien (evite une dependance a une image cron tierce).
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        echo "[backup-service] demarre, backup toutes les 24h (BACKUP_RETENTION_DAYS=${BACKUP_RETENTION_DAYS:-7})"
+        while true; do
+          /usr/local/bin/backup.sh || echo "[backup-service] echec du backup, nouvelle tentative dans 24h"
+          sleep 86400
+        done
+    networks:
+      - app_network

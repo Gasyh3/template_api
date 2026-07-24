@@ -1,0 +1,42 @@
+# ==============================================================================
+# Caddyfile — reverse proxy + TLS automatique (Let's Encrypt) pour la stack
+# de production. Consomme par le service `caddy` de docker-compose.yml, qui
+# le monte en lecture seule dans le conteneur.
+#
+# Variables (definies dans .env, voir .env.example, injectees comme variables
+# d'environnement du conteneur `caddy` dans docker-compose.yml) :
+#   DOMAIN      domaine principal -> route vers le front web
+#   API_DOMAIN  sous-domaine de l'API -> route vers l'API
+#   ACME_EMAIL  email utilise pour l'enregistrement Let's Encrypt (alertes
+#               d'expiration, requis par le protocole ACME)
+#   WEB_PORT / API_PORT : ports d'ecoute internes de web/api (memes valeurs
+#               que le reste de la stack, voir .env.example)
+#
+# Choix : ROUTAGE PAR SOUS-DOMAINE (api.mondomaine.com) plutot que par
+# chemin (mondomaine.com/api). Raisons :
+#   - aucune reecriture d'URL cote Caddy ni de `basePath` cote Express/Next.js
+#     (les routes de apps/api restent /health, /api/items... sans prefixe
+#     supplementaire a gerer a deux endroits)
+#   - NEXT_PUBLIC_API_URL reste une simple base URL (https://api.mondomaine.com),
+#     cohérente avec ce que le code de apps/web/src/app/page.tsx attend deja
+#   - isolation naturelle : un certificat TLS distinct par sous-domaine,
+#     scaling independant si l'API doit un jour vivre sur une autre machine
+#
+# Chaque bloc de domaine obtient et renouvelle automatiquement son certificat
+# Let's Encrypt (protocole ACME, challenge HTTP-01 sur le port 80) : aucune
+# action manuelle apres la premiere resolution DNS correcte (voir README,
+# section "Reverse proxy & HTTPS").
+# ==============================================================================
+{
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN} {
+	reverse_proxy web:{$WEB_PORT}
+	encode gzip
+}
+
+{$API_DOMAIN} {
+	reverse_proxy api:{$API_PORT}
+	encode gzip
+}
