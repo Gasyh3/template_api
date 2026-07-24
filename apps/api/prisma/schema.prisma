@@ -13,7 +13,44 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-/// Entite de demonstration exposee par GET/POST /api/items.
+enum Role {
+  admin
+  user
+}
+
+/// Compte utilisateur de l'API — base reutilisable pour l'authentification
+/// (etape 3) et les roles/permissions (etape 4).
+model User {
+  id            String         @id @default(uuid())
+  email         String         @unique
+  passwordHash  String         @map("password_hash")
+  role          Role           @default(user)
+  createdAt     DateTime       @default(now()) @map("created_at")
+  updatedAt     DateTime       @updatedAt @map("updated_at")
+  refreshTokens RefreshToken[]
+
+  @@map("users")
+}
+
+/// Refresh tokens revocables : seul le HASH du token est stocke (jamais en
+/// clair), voir lib/hash.ts + lib/jwt.ts (etape 3). La rotation/revocation
+/// s'appuie sur revokedAt (NULL = actif).
+model RefreshToken {
+  id        String    @id @default(uuid())
+  tokenHash String    @unique @map("token_hash")
+  userId    String    @map("user_id")
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime  @map("expires_at")
+  revokedAt DateTime? @map("revoked_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+/// Entite de demonstration exposee par GET/POST /api/items. DEMO A
+/// REMPLACER par le vrai modele de donnees du projet (voir
+/// docs/API_BOILERPLATE_PLAN.md, section "frontiere reutilisable vs demo").
 model Item {
   id        String   @id @default(uuid())
   label     String
