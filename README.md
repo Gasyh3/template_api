@@ -1,30 +1,61 @@
-# Template DevOps — Next.js + API + PostgreSQL
+# template_api — Boilerplate API Node/TypeScript (auth, roles, CRUD, doc) sur socle DevOps
 
-Template DevOps reutilisable pour demarrer rapidement un projet compose de :
+`template_api` est la **couche API** d'une bibliotheque de templates
+YonkoTech construite en couches successives, chaque brique devenant a son
+tour une template :
 
-- un **front Next.js** (App Router, TypeScript) — `apps/web`
-- une **API Node/TypeScript** (Express + Prisma) — `apps/api`
-- une base **PostgreSQL** conteneurisee, avec migrations versionnees
+```
+template_devops   (socle infra — Docker, Caddy, CI/CD, PostgreSQL, deploiement VPS)
+      │  « Use this template »
+      ▼
+template_api      (CE REPO — ajoute une couche API reutilisable par-dessus le socle)
+      │  « Use this template »
+      ▼
+ERP, dashboard admin, e-commerce…   (vrais projets, generes a partir de template_api)
+```
 
-Le tout est conteneurise avec Docker, orchestre par `docker compose`, deploye sur
-un **VPS Linux generique en SSH** (aucun service cloud proprietaire requis), avec
-CI/CD via **GitHub Actions**.
+Concretement, `template_api` part d'une copie de `template_devops` et
+transforme `apps/api` (a l'origine une API de demo minimale) en un
+**boilerplate API de production complet et reutilisable tel quel** :
 
-> ⚠️ `apps/web` est une **demo jetable** : elle prouve que web ↔ api ↔
-> postgres ↔ CI ↔ CD fonctionnent de bout en bout, a remplacer par ta vraie
-> application.
->
-> `apps/api` va plus loin : au-dela de la demo (module `items`, modele
-> `Item`), elle embarque un **socle applicatif reutilisable tel quel** —
-> authentification JWT (access + refresh revocables), roles/permissions,
-> une factory CRUD generique, une documentation OpenAPI auto-generee et le
-> reste du socle robustesse (erreurs, validation, logs, rate-limit). Voir
-> [API — authentification, roles, CRUD generique et documentation](#api--authentification-roles-crud-generique-et-documentation-appsapi)
-> pour la frontiere exacte **reutilisable vs demo** et le guide « pour un
+- **Authentification JWT** — inscription, connexion, refresh tokens
+  revocables avec rotation, deconnexion, profil courant (`POST/GET /api/auth/*`)
+- **Roles & permissions** — middleware `requireRole`, extensible a de
+  nouveaux roles sans reecriture
+- **Factory CRUD generique** (`src/lib/crud/`) — genere les 5 endpoints
+  standards (liste paginee/filtree/triee, get, create, update, delete) pour
+  n'importe quel modele Prisma, a partir d'une config declarative
+- **Documentation OpenAPI auto-generee** — `GET /api/docs` (Swagger UI) et
+  `GET /api/openapi.json`, derivee des memes schemas Zod que la validation
+  reellement executee (la doc ne peut pas silencieusement diverger du code)
+- **Socle robustesse** — gestion d'erreurs et logs centralises, validation
+  Zod systematique, rate-limit sur les routes d'auth, configuration par
+  variables d'env validees au demarrage (fail-fast)
+
+Tout cela s'appuie sur le **socle DevOps herite de `template_devops`**,
+laisse intact et pleinement fonctionnel : monorepo `apps/web` (Next.js) +
+`apps/api` (Express + Prisma) + PostgreSQL, conteneurise avec Docker,
+orchestre par `docker compose`, deploye sur un **VPS Linux generique en
+SSH** (aucun service cloud proprietaire requis), avec CI/CD via **GitHub
+Actions**. Voir [Structure du monorepo](#structure-du-monorepo) pour le
+detail de ce qui vient de chaque couche, et
+[API — authentification, roles, CRUD generique et documentation](#api--authentification-roles-crud-generique-et-documentation-appsapi)
+pour le detail du boilerplate applicatif.
+
+> ⚠️ **Reutilisable vs demo, a ne pas confondre :**
+> `apps/web` est une demo jetable **entiere** (a remplacer). Dans `apps/api`,
+> seuls le module `modules/items/`, le modele Prisma `Item` et la route
+> `DELETE /api/items/:id` (exemple d'usage de `requireRole`) sont une demo —
+> tout le reste (`config/`, `lib/`, `middleware/`, `modules/auth/`,
+> `routes/health.ts`) est le boilerplate reutilisable tel quel. Voir la
+> section API ci-dessous pour le detail complet et le guide « pour un
 > nouveau projet ».
->
-> Garde l'infrastructure (Dockerfiles, docker-compose, workflows, scripts)
-> telle quelle autant que possible (voir la checklist en fin de document).
+
+`template_api` est lui-meme concu pour etre utilise comme template GitHub
+(« Use this template ») au demarrage d'un nouveau projet — voir la
+[Checklist — pour un nouveau projet, modifie](#checklist--pour-un-nouveau-projet-modifie)
+en fin de document et les guides pas a pas de la section API (ajouter une
+ressource CRUD, un role, un endpoint protege).
 
 ---
 
@@ -33,10 +64,10 @@ CI/CD via **GitHub Actions**.
 1. [Structure du monorepo](#structure-du-monorepo)
 2. [Prerequis](#prerequis)
 3. [Lancement local (une commande)](#lancement-local-une-commande)
-4. [Variables d'environnement](#variables-denvironnement)
-5. [Variables `NEXT_PUBLIC_*` — a lire avant de toucher a la CI/CD](#variables-next_public_--a-lire-avant-de-toucher-a-la-cicd)
-6. [Qualite : lint, tests, Makefile](#qualite--lint-tests-makefile)
-7. [API — authentification, roles, CRUD generique et documentation](#api--authentification-roles-crud-generique-et-documentation-appsapi)
+4. [API — authentification, roles, CRUD generique et documentation](#api--authentification-roles-crud-generique-et-documentation-appsapi)
+5. [Variables d'environnement](#variables-denvironnement)
+6. [Variables `NEXT_PUBLIC_*` — a lire avant de toucher a la CI/CD](#variables-next_public_--a-lire-avant-de-toucher-a-la-cicd)
+7. [Qualite : lint, tests, Makefile](#qualite--lint-tests-makefile)
 8. [CI (integration continue)](#ci-integration-continue)
 9. [CD (deploiement continu) et GitHub Secrets](#cd-deploiement-continu-et-github-secrets)
 10. [Reverse proxy & HTTPS (Caddy)](#reverse-proxy--https-caddy)
@@ -59,7 +90,7 @@ CI/CD via **GitHub Actions**.
 │   │   ├── src/app/         # pages, layout
 │   │   ├── Dockerfile       # build multi-stage, output: standalone
 │   │   └── next.config.js
-│   └── api/                 # Express + Prisma — socle REUTILISABLE + demo (voir §7)
+│   └── api/                 # Express + Prisma — socle REUTILISABLE + demo (voir section API)
 │       ├── src/
 │       │   ├── config/env.ts        # validation Zod des variables d'env (fail-fast)
 │       │   ├── lib/                 # errors, logger, jwt, password, asyncHandler,
@@ -70,7 +101,7 @@ CI/CD via **GitHub Actions**.
 │       │   │   ├── auth/            # REUTILISABLE : register/login/refresh/logout/me
 │       │   │   └── items/           # DEMO A REMPLACER : consomme lib/crud sur `Item`
 │       │   ├── routes/health.ts     # utilise par les health-checks, ne pas toucher
-│       │   └── __tests__/           # Vitest (unitaires + integration, voir §7)
+│       │   └── __tests__/           # Vitest (unitaires + integration, voir section API)
 │       ├── prisma/          # schema.prisma + migrations versionnees + seed.ts (admin)
 │       └── Dockerfile       # build multi-stage
 ├── scripts/
@@ -94,6 +125,13 @@ CI/CD via **GitHub Actions**.
 
 Le repo est un **monorepo npm workspaces** (`apps/*`) : une seule installation
 (`npm install`) resout les dependances des deux apps.
+
+Tout ce qui est en dehors de `apps/api/src/` — `scripts/`, les workflows
+`.github/workflows/`, les `docker-compose*.yml`, le `Caddyfile`, le
+`Makefile` — est le **socle herite de `template_devops`**, inchange par
+`template_api` (voir l'intro). Le boilerplate applicatif ajoute par
+`template_api` vit entierement dans `apps/api/src/` (detail complet section
+[API](#api--authentification-roles-crud-generique-et-documentation-appsapi)).
 
 ---
 
@@ -143,70 +181,8 @@ curl http://localhost:4000/health
 # {"status":"ok","database":"connected"}
 
 curl http://localhost:4000/api/items
-# {"items":[...]}
+# {"data":[...],"meta":{"page":1,"pageSize":20,"total":0,"totalPages":0}}
 ```
-
----
-
-## Variables d'environnement
-
-Toutes les variables sont documentees et commentees dans **[`.env.example`](.env.example)**,
-organisees par service (projet, Postgres, API, Web, images/registry, deploiement).
-Le detail des variables propres a la couche applicative de l'API (JWT,
-bcrypt, rate-limit, doc Swagger, admin) est repris section [§7](#variables-denvironnement-de-lapi).
-
-Pour le developpement local : `docker-compose.dev.yml` fournit deja des
-valeurs par defaut raisonnables (`${VAR:-defaut}`), tu n'as **pas besoin**
-de creer de `.env` pour lancer `npm run dev`. Cree un `.env` (copie de
-`.env.example`) uniquement si tu veux surcharger ces valeurs, ou pour un
-deploiement en production sur un VPS (voir plus bas).
-
-`.env` est dans `.gitignore` : **il ne doit jamais etre commite**.
-
----
-
-## Variables `NEXT_PUBLIC_*` — a lire avant de toucher a la CI/CD
-
-Point le plus souvent source de bugs de deploiement sur ce type de stack :
-
-- Les variables `NEXT_PUBLIC_*` sont **inlinees en dur dans le bundle
-  JavaScript envoye au navigateur au moment de `next build`**, pas au
-  demarrage du conteneur.
-- Consequence directe : elles doivent etre fournies comme **`--build-arg`
-  au `docker build`** de l'image web (voir `apps/web/Dockerfile`, section
-  `ARG NEXT_PUBLIC_API_URL`), et non comme variable d'environnement du
-  conteneur runtime — une variable d'environnement passee a `docker run`
-  ou dans `docker-compose.yml` n'a **aucun effet** sur une valeur deja
-  inlinee au build.
-- Si tu ajoutes une nouvelle variable `NEXT_PUBLIC_*` :
-  1. declare-la comme `ARG` + `ENV` dans `apps/web/Dockerfile`
-  2. ajoute-la au `build-args` de `.github/workflows/deploy.yml`
-  3. ajoute le GitHub Secret correspondant
-  4. documente-la dans `.env.example`
-- Elle doit pointer vers une URL **joignable depuis le navigateur de
-  l'utilisateur final** (ex: `https://api.mondomaine.com`), jamais un nom de
-  service Docker interne comme `http://api:4000`.
-- Ordre impose dans la CI/CD : **build (avec la bonne valeur) → push → deploy**.
-  On ne peut pas "changer la valeur apres coup" sans reconstruire l'image.
-
----
-
-## Qualite : lint, tests, Makefile
-
-```bash
-make lint        # ESLint (web + api)
-make typecheck    # tsc --noEmit (web + api)
-make test         # Vitest (web + api)
-make build        # next build + tsc (sans Docker, verification rapide)
-```
-
-Equivalents npm : `npm run lint`, `npm run typecheck`, `npm run test`, `npm run build`.
-
-- **API** : ESLint (flat config) + Vitest + Supertest — tests unitaires
-  (`health.test.ts`, base mockee) ET tests d'integration (`auth.test.ts`,
-  `items.test.ts`, vraie base — voir [§7](#tester) pour les prerequis).
-- **Web** : `eslint-config-next` + Vitest + Testing Library (`src/app/page.test.tsx`).
-- **Formatage** : Prettier partage a la racine (`npm run format`).
 
 ---
 
@@ -438,6 +414,69 @@ utilise partout dans le code existant (voir `modules/items/items.routes.ts`).
 
 ---
 
+## Variables d'environnement
+
+Toutes les variables sont documentees et commentees dans **[`.env.example`](.env.example)**,
+organisees par service (projet, Postgres, API, Web, images/registry, deploiement).
+Le detail des variables propres a la couche applicative de l'API (JWT,
+bcrypt, rate-limit, doc Swagger, admin) est deja couvert plus haut, section
+[Variables d'environnement de l'API](#variables-denvironnement-de-lapi).
+
+Pour le developpement local : `docker-compose.dev.yml` fournit deja des
+valeurs par defaut raisonnables (`${VAR:-defaut}`), tu n'as **pas besoin**
+de creer de `.env` pour lancer `npm run dev`. Cree un `.env` (copie de
+`.env.example`) uniquement si tu veux surcharger ces valeurs, ou pour un
+deploiement en production sur un VPS (voir plus bas).
+
+`.env` est dans `.gitignore` : **il ne doit jamais etre commite**.
+
+---
+
+## Variables `NEXT_PUBLIC_*` — a lire avant de toucher a la CI/CD
+
+Point le plus souvent source de bugs de deploiement sur ce type de stack :
+
+- Les variables `NEXT_PUBLIC_*` sont **inlinees en dur dans le bundle
+  JavaScript envoye au navigateur au moment de `next build`**, pas au
+  demarrage du conteneur.
+- Consequence directe : elles doivent etre fournies comme **`--build-arg`
+  au `docker build`** de l'image web (voir `apps/web/Dockerfile`, section
+  `ARG NEXT_PUBLIC_API_URL`), et non comme variable d'environnement du
+  conteneur runtime — une variable d'environnement passee a `docker run`
+  ou dans `docker-compose.yml` n'a **aucun effet** sur une valeur deja
+  inlinee au build.
+- Si tu ajoutes une nouvelle variable `NEXT_PUBLIC_*` :
+  1. declare-la comme `ARG` + `ENV` dans `apps/web/Dockerfile`
+  2. ajoute-la au `build-args` de `.github/workflows/deploy.yml`
+  3. ajoute le GitHub Secret correspondant
+  4. documente-la dans `.env.example`
+- Elle doit pointer vers une URL **joignable depuis le navigateur de
+  l'utilisateur final** (ex: `https://api.mondomaine.com`), jamais un nom de
+  service Docker interne comme `http://api:4000`.
+- Ordre impose dans la CI/CD : **build (avec la bonne valeur) → push → deploy**.
+  On ne peut pas "changer la valeur apres coup" sans reconstruire l'image.
+
+---
+
+## Qualite : lint, tests, Makefile
+
+```bash
+make lint        # ESLint (web + api)
+make typecheck    # tsc --noEmit (web + api)
+make test         # Vitest (web + api)
+make build        # next build + tsc (sans Docker, verification rapide)
+```
+
+Equivalents npm : `npm run lint`, `npm run typecheck`, `npm run test`, `npm run build`.
+
+- **API** : ESLint (flat config) + Vitest + Supertest — tests unitaires
+  (`health.test.ts`, base mockee) ET tests d'integration (`auth.test.ts`,
+  `items.test.ts`, vraie base — voir [Tester](#tester) pour les prerequis).
+- **Web** : `eslint-config-next` + Vitest + Testing Library (`src/app/page.test.tsx`).
+- **Formatage** : Prettier partage a la racine (`npm run format`).
+
+---
+
 ## CI (integration continue)
 
 `.github/workflows/ci.yml` s'execute sur chaque push et pull request. Trois
@@ -447,7 +486,7 @@ groupes de jobs :
    migrations sur une **base Postgres ephemere** (service GitHub Actions) —
    deux fois de suite, pour prouver leur idempotence — verifie qu'aucune
    migration n'est en attente (`prisma migrate status`), **puis** lance les
-   tests (unitaires + integration, voir [§7](#tester)) contre cette meme
+   tests (unitaires + integration, voir [Tester](#tester)) contre cette meme
    base **deja migree**. Le job definit aussi deux secrets JWT de test
    (valeurs jetables, jamais des GitHub Secrets, meme esprit que
    `ci_user`/`ci_password`) pour que les tests d'integration d'auth puissent
@@ -815,10 +854,10 @@ de router sans interruption pendant toute l'operation.
 - [ ] `apps/api/src/modules/items/` : remplace par tes vraies ressources —
       voir [Ajouter une ressource CRUD](#pour-un-nouveau-projet--ajouter-une-ressource-crud) ;
       garde `modules/auth/`, `lib/`, `middleware/`, `config/`, `routes/health.ts`
-      tels quels (reutilisables, voir [§7](#api--authentification-roles-crud-generique-et-documentation-appsapi))
+      tels quels (reutilisables, voir la section [API](#api--authentification-roles-crud-generique-et-documentation-appsapi))
 - [ ] `apps/api` : genere et definis `JWT_ACCESS_SECRET`/`JWT_REFRESH_SECRET`
       (≥32 caracteres, distincts) avant toute mise en prod avec l'auth
-      active — voir l'encadre de vigilance section [§7](#variables-denvironnement-de-lapi)
+      active — voir l'encadre de vigilance section [Variables d'environnement de l'API](#variables-denvironnement-de-lapi)
 - [ ] `apps/web/src/app/page.tsx` : remplace par ta vraie page d'accueil
 - [ ] GitHub Secrets (voir tableau plus haut) : a recreer integralement pour
       chaque nouveau repo/projet — ajoute `JWT_ACCESS_SECRET`/`JWT_REFRESH_SECRET`
@@ -878,11 +917,12 @@ login` correspondante deviennent inutiles.
   prod** (`docker-compose.yml`) : l'API demarre et `/health` reste vert sans
   elles, mais `/api/auth/*` echoue tant qu'elles ne sont pas ajoutees au
   `.env`/GitHub Secrets de prod (voir l'encadre de vigilance section
-  [§7](#variables-denvironnement-de-lapi)). Choix assume pour ne jamais
-  casser un deploiement existant qui n'utilise pas encore l'auth — a
-  **valider manuellement avant toute mise en prod avec l'auth activee**.
+  [Variables d'environnement de l'API](#variables-denvironnement-de-lapi)).
+  Choix assume pour ne jamais casser un deploiement existant qui n'utilise
+  pas encore l'auth — a **valider manuellement avant toute mise en prod
+  avec l'auth activee**.
 - **`ENABLE_DOCS`** est desactivee par defaut en production (voir
-  [§7](#documentation-swagger--openapi)) : `/api/docs`/`/api/openapi.json`
+  [Documentation Swagger / OpenAPI](#documentation-swagger--openapi)) : `/api/docs`/`/api/openapi.json`
   renverront 404 tant que la variable n'est pas explicitement mise a `true`
   — comportement voulu, a valider si tu veux exposer la doc en prod.
 - **`package.json#prisma` (bloc `seed`)** : Prisma signale ce format comme
@@ -895,4 +935,3 @@ login` correspondante deviennent inutiles.
   temporairement `RATE_LIMIT_MAX` (voir smoke-test dans l'historique des
   etapes du boilerplate, ou reproduis avec `for i in $(seq 1 105); do curl
   -s -o /dev/null -w "%{http_code}\n" -X POST .../api/auth/login ...; done`).
-# template_DNAP

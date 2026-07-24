@@ -12,7 +12,7 @@ describe("HomePage", () => {
         }
         return Promise.resolve({
           ok: true,
-          json: () => Promise.resolve({ items: [] }),
+          json: () => Promise.resolve({ data: [], meta: { page: 1, pageSize: 20, total: 0, totalPages: 0 } }),
         } as unknown as Response);
       }),
     );
