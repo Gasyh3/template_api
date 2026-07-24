@@ -1,10 +1,11 @@
 import { createApp } from "./app.js";
+import { env } from "./config/env.js";
+import { logger } from "./lib/logger.js";
 
-const port = Number(process.env.PORT ?? 4000);
 const app = createApp();
 
-const server = app.listen(port, () => {
-  console.log(`[api] demarree sur le port ${port} (env: ${process.env.NODE_ENV ?? "development"})`);
+const server = app.listen(env.PORT, () => {
+  logger.info(`API demarree sur le port ${env.PORT}`, { env: env.NODE_ENV });
 });
 
 // Arret propre sur SIGTERM (envoye par `docker compose down` / `docker stop`) :
