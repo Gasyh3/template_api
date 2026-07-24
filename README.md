@@ -10,11 +10,21 @@ Le tout est conteneurise avec Docker, orchestre par `docker compose`, deploye su
 un **VPS Linux generique en SSH** (aucun service cloud proprietaire requis), avec
 CI/CD via **GitHub Actions**.
 
-> ⚠️ Les apps `apps/web` et `apps/api` sont des **demos jetables** : elles
-> prouvent que web ↔ api ↔ postgres ↔ CI ↔ CD fonctionnent de bout en bout.
-> Remplace leur contenu par ta vraie application (voir la checklist en fin de
-> document), en gardant l'infrastructure (Dockerfiles, docker-compose,
-> workflows, scripts) telle quelle autant que possible.
+> ⚠️ `apps/web` est une **demo jetable** : elle prouve que web ↔ api ↔
+> postgres ↔ CI ↔ CD fonctionnent de bout en bout, a remplacer par ta vraie
+> application.
+>
+> `apps/api` va plus loin : au-dela de la demo (module `items`, modele
+> `Item`), elle embarque un **socle applicatif reutilisable tel quel** —
+> authentification JWT (access + refresh revocables), roles/permissions,
+> une factory CRUD generique, une documentation OpenAPI auto-generee et le
+> reste du socle robustesse (erreurs, validation, logs, rate-limit). Voir
+> [API — authentification, roles, CRUD generique et documentation](#api--authentification-roles-crud-generique-et-documentation-appsapi)
+> pour la frontiere exacte **reutilisable vs demo** et le guide « pour un
+> nouveau projet ».
+>
+> Garde l'infrastructure (Dockerfiles, docker-compose, workflows, scripts)
+> telle quelle autant que possible (voir la checklist en fin de document).
 
 ---
 
@@ -26,16 +36,17 @@ CI/CD via **GitHub Actions**.
 4. [Variables d'environnement](#variables-denvironnement)
 5. [Variables `NEXT_PUBLIC_*` — a lire avant de toucher a la CI/CD](#variables-next_public_--a-lire-avant-de-toucher-a-la-cicd)
 6. [Qualite : lint, tests, Makefile](#qualite--lint-tests-makefile)
-7. [CI (integration continue)](#ci-integration-continue)
-8. [CD (deploiement continu) et GitHub Secrets](#cd-deploiement-continu-et-github-secrets)
-9. [Reverse proxy & HTTPS (Caddy)](#reverse-proxy--https-caddy)
-10. [Sauvegardes & restauration](#sauvegardes--restauration)
-11. [Premier deploiement sur un VPS neuf](#premier-deploiement-sur-un-vps-neuf)
-12. [Migrations de base de donnees](#migrations-de-base-de-donnees)
-13. [Health-check post-deploiement](#health-check-post-deploiement)
-14. [Rollback](#rollback)
-15. [Checklist — pour un nouveau projet, modifie](#checklist--pour-un-nouveau-projet-modifie)
-16. [Limites connues / a valider manuellement](#limites-connues--a-valider-manuellement)
+7. [API — authentification, roles, CRUD generique et documentation](#api--authentification-roles-crud-generique-et-documentation-appsapi)
+8. [CI (integration continue)](#ci-integration-continue)
+9. [CD (deploiement continu) et GitHub Secrets](#cd-deploiement-continu-et-github-secrets)
+10. [Reverse proxy & HTTPS (Caddy)](#reverse-proxy--https-caddy)
+11. [Sauvegardes & restauration](#sauvegardes--restauration)
+12. [Premier deploiement sur un VPS neuf](#premier-deploiement-sur-un-vps-neuf)
+13. [Migrations de base de donnees](#migrations-de-base-de-donnees)
+14. [Health-check post-deploiement](#health-check-post-deploiement)
+15. [Rollback](#rollback)
+16. [Checklist — pour un nouveau projet, modifie](#checklist--pour-un-nouveau-projet-modifie)
+17. [Limites connues / a valider manuellement](#limites-connues--a-valider-manuellement)
 
 ---
 
@@ -48,9 +59,19 @@ CI/CD via **GitHub Actions**.
 │   │   ├── src/app/         # pages, layout
 │   │   ├── Dockerfile       # build multi-stage, output: standalone
 │   │   └── next.config.js
-│   └── api/                 # Express + Prisma (demo, a remplacer)
+│   └── api/                 # Express + Prisma — socle REUTILISABLE + demo (voir §7)
 │       ├── src/
-│       ├── prisma/          # schema.prisma + migrations versionnees
+│       │   ├── config/env.ts        # validation Zod des variables d'env (fail-fast)
+│       │   ├── lib/                 # errors, logger, jwt, password, asyncHandler,
+│       │   │                        #   crud/ (factory CRUD), openapi/ (doc auto-generee)
+│       │   ├── middleware/          # authenticate, requireRole, validate, rateLimit,
+│       │   │                        #   errorHandler, notFound, requestLogger
+│       │   ├── modules/
+│       │   │   ├── auth/            # REUTILISABLE : register/login/refresh/logout/me
+│       │   │   └── items/           # DEMO A REMPLACER : consomme lib/crud sur `Item`
+│       │   ├── routes/health.ts     # utilise par les health-checks, ne pas toucher
+│       │   └── __tests__/           # Vitest (unitaires + integration, voir §7)
+│       ├── prisma/          # schema.prisma + migrations versionnees + seed.ts (admin)
 │       └── Dockerfile       # build multi-stage
 ├── scripts/
 │   ├── deploy.sh             # migrations -> bascule -> health-check -> rollback auto
@@ -131,6 +152,8 @@ curl http://localhost:4000/api/items
 
 Toutes les variables sont documentees et commentees dans **[`.env.example`](.env.example)**,
 organisees par service (projet, Postgres, API, Web, images/registry, deploiement).
+Le detail des variables propres a la couche applicative de l'API (JWT,
+bcrypt, rate-limit, doc Swagger, admin) est repris section [§7](#variables-denvironnement-de-lapi).
 
 Pour le developpement local : `docker-compose.dev.yml` fournit deja des
 valeurs par defaut raisonnables (`${VAR:-defaut}`), tu n'as **pas besoin**
@@ -179,9 +202,239 @@ make build        # next build + tsc (sans Docker, verification rapide)
 
 Equivalents npm : `npm run lint`, `npm run typecheck`, `npm run test`, `npm run build`.
 
-- **API** : ESLint (flat config) + Vitest + Supertest (`src/__tests__/health.test.ts`).
+- **API** : ESLint (flat config) + Vitest + Supertest — tests unitaires
+  (`health.test.ts`, base mockee) ET tests d'integration (`auth.test.ts`,
+  `items.test.ts`, vraie base — voir [§7](#tester) pour les prerequis).
 - **Web** : `eslint-config-next` + Vitest + Testing Library (`src/app/page.test.tsx`).
 - **Formatage** : Prettier partage a la racine (`npm run format`).
+
+---
+
+## API — authentification, roles, CRUD generique et documentation (apps/api)
+
+`apps/api` fournit un socle applicatif de production, construit en couches
+sur le socle DevOps (Express + Prisma + PostgreSQL) : chaque brique ci-dessous
+est pensee pour etre reutilisee telle quelle dans un nouveau projet.
+
+### Vue d'ensemble : reutilisable vs demo
+
+| Reutilisable (garde tel quel) | Demo (a remplacer) |
+| --- | --- |
+| `src/config/env.ts` — validation Zod des variables d'env (fail-fast) | `src/modules/items/` — module CRUD d'exemple |
+| `src/lib/errors.ts`, `lib/logger.ts` — erreurs typees + logs structures | `prisma/schema.prisma` — modele `Item` |
+| `src/lib/jwt.ts`, `lib/password.ts` — signature JWT, hachage bcryptjs | La route `DELETE /api/items/:id` admin-only (exemple de `requireRole`) |
+| `src/lib/crud/` — **factory CRUD generique** (voir plus bas) | |
+| `src/lib/openapi/` — registre + generation OpenAPI | |
+| `src/middleware/` — `authenticate`, `requireRole`, `validate`, `rateLimit`, `errorHandler`, `notFound`, `requestLogger` | |
+| `src/modules/auth/` — inscription, connexion, rotation/revocation des refresh tokens, profil | |
+| `src/routes/health.ts` — **ne jamais toucher**, consomme par les health-checks Docker/CI/`deploy.sh` | |
+| `prisma/seed.ts` — creation d'admin idempotente | |
+
+Le format de reponse d'erreur `{ error: { code, message, details? } }` (via
+`middleware/errorHandler.ts`) et le format de reponse de liste paginee
+`{ data: [...], meta: { page, pageSize, total, totalPages } }` (via
+`lib/crud/createCrudRouter.ts`) sont les **DEUX conventions** que tout code
+ajoute a l'API doit respecter.
+
+### Variables d'environnement de l'API
+
+En plus de `DATABASE_URL`, `PORT`/`API_PORT`, `NODE_ENV` et `API_CORS_ORIGIN`
+(deja documentees section [Variables d'environnement](#variables-denvironnement)),
+`apps/api` consomme (voir `.env.example` pour les commentaires complets) :
+
+| Variable | Defaut | Obligatoire en prod ? |
+| --- | --- | --- |
+| `JWT_ACCESS_SECRET` | _aucun_ | **OUI des que l'auth est utilisee** — ≥32 caracteres, genere via `openssl rand -base64 48`. Optionnelle au DEMARRAGE (l'API boote et `/health` reste vert sans elle, voir `config/env.ts`), mais `POST /api/auth/register\|login\|refresh` echouent explicitement sans elle. **A definir en GitHub Secret / variable VPS avant toute mise en prod avec l'auth activee.** |
+| `JWT_REFRESH_SECRET` | _aucun_ | Idem, secret **distinct** de `JWT_ACCESS_SECRET` (rotation independante). |
+| `JWT_ACCESS_TTL` | `15m` | Non | 
+| `JWT_REFRESH_TTL` | `7d` | Non |
+| `BCRYPT_ROUNDS` | `12` | Non |
+| `RATE_LIMIT_WINDOW_MS` | `60000` | Non |
+| `RATE_LIMIT_MAX` | `100` | Non |
+| `ENABLE_DOCS` | actif hors prod, **desactive en prod** si non defini | Non — decommente `ENABLE_DOCS=true` pour exposer volontairement `/api/docs` en prod |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | _aucun_ | Non (consommees uniquement par `prisma/seed.ts`, jamais par l'API elle-meme) |
+
+> ⚠️ **Point de vigilance avant toute mise en production avec l'auth
+> activee** : `docker-compose.yml` de prod ne definit **pas encore**
+> `JWT_ACCESS_SECRET`/`JWT_REFRESH_SECRET` par defaut (choix de l'etape 3 du
+> boilerplate, pour ne jamais casser un deploiement existant qui n'utilise
+> pas encore l'auth). Avant de deployer une version qui utilise
+> `/api/auth/*`, ajoute ces deux variables au `.env` de prod (ou aux GitHub
+> Secrets + a la generation du `.env` dans `deploy.yml`, meme mecanisme que
+> `DATABASE_URL`/`POSTGRES_PASSWORD`), avec des valeurs ≥32 caracteres,
+> **differentes entre elles et differentes de tout exemple de ce document**.
+
+### Demarrer en developpement
+
+Identique au [Lancement local](#lancement-local-une-commande) du socle
+DevOps : `npm run dev` demarre postgres + api + web et applique les
+migrations en attente automatiquement. Cote API specifiquement :
+
+```bash
+curl http://localhost:4000/health              # health-check (verifie aussi la DB)
+curl http://localhost:4000/api/docs             # Swagger UI (voir plus bas)
+curl http://localhost:4000/api/openapi.json      # spec OpenAPI brute
+```
+
+Sans `JWT_ACCESS_SECRET`/`JWT_REFRESH_SECRET` dans l'environnement, l'API
+demarre quand meme (`/health` OK) mais `/api/auth/register|login|refresh`
+repondent une erreur 500 claire — ajoute ces deux variables a un `.env`
+local (copie de `.env.example`) des que tu veux exercer l'auth en dev.
+
+### Creer un compte administrateur
+
+`register` (`POST /api/auth/register`) cree toujours un compte `role=user` —
+**aucun endpoint HTTP** ne permet de creer ou promouvoir un admin (choix de
+securite assume). Le seul moyen fourni est le script de seed, idempotent
+(upsert par email) :
+
+```bash
+# Definit ADMIN_EMAIL / ADMIN_PASSWORD dans l'environnement ou .env, puis :
+npm run create-admin --workspace apps/api
+# equivalent, convention Prisma standard :
+npx prisma db seed --workspace apps/api
+```
+
+Aucun mot de passe en dur : `ADMIN_EMAIL`/`ADMIN_PASSWORD` viennent de
+l'environnement (voir `.env.example`), jamais commit. Rejouer le script avec
+un `ADMIN_PASSWORD` different met a jour le mot de passe du compte existant
+(rotation possible sans y toucher a la main en base).
+
+### Tester
+
+```bash
+npm run test --workspace apps/api
+```
+
+Deux categories de tests dans `src/__tests__/` :
+
+- **Unitaires** (`health.test.ts`) : le client Prisma est mocke
+  (`vi.mock("../db.js")`), tournent **sans base reelle**, toujours actifs.
+- **Integration** (`auth.test.ts`, `items.test.ts`) : utilisent la VRAIE
+  base (`db.ts` non mocke) au travers de `createApp()` + Supertest — parcours
+  complets (register→login→route protegee, refresh + revocation, cycle CRUD
+  items, 401/403/400/404). Ils ont besoin :
+  1. d'un **Postgres reel joignable via `DATABASE_URL`, avec les migrations
+     deja appliquees** (`npm run migrate:deploy --workspace apps/api`) ;
+  2. de `JWT_ACCESS_SECRET`/`JWT_REFRESH_SECRET` definis (l'auth doit pouvoir
+     signer de vrais tokens).
+
+  Si l'un des deux manque (typiquement `npm test` en local sans Docker), ces
+  suites se **skippent proprement** (`describe.skipIf`, voir
+  `__tests__/helpers/testEnv.ts`) — seule la suite unitaire tourne alors, le
+  resultat global reste **vert**.
+
+  Pour les executer reellement en local :
+
+  ```bash
+  # Un Postgres jetable quelconque, migrations appliquees :
+  export DATABASE_URL="postgresql://user:pass@localhost:5432/test_db?schema=public"
+  export JWT_ACCESS_SECRET="un-secret-de-test-d-au-moins-32-caracteres"
+  export JWT_REFRESH_SECRET="un-autre-secret-de-test-different-du-premier"
+  npm run migrate:deploy --workspace apps/api
+  npm run test --workspace apps/api
+  ```
+
+  Entre chaque test, `resetDatabase()` vide les tables (`users`,
+  `refresh_tokens`, `items`) pour l'isolation. Les fichiers de test
+  s'executent **sequentiellement** (`fileParallelism: false` dans
+  `vitest.config.ts`) car ils partagent cette meme base — un parallelisme
+  entre fichiers ferait qu'un fichier viderait les donnees en cours
+  d'utilisation par un autre.
+
+### Documentation Swagger / OpenAPI
+
+- **UI interactive** : `GET /api/docs`
+- **Spec brute (JSON)** : `GET /api/openapi.json`
+
+Generee automatiquement a partir des schemas Zod **reellement utilises par
+les routes** (`@asteasolutions/zod-to-openapi`, voir `src/lib/openapi/`) :
+`modules/auth/auth.schemas.ts`, `modules/items/items.schemas.ts` et
+`modules/items/items.config.ts` (whitelists de la liste paginee) sont
+importes tels quels — la doc ne peut donc pas silencieusement diverger de la
+validation reellement executee. Desactivable via `ENABLE_DOCS` (voir tableau
+des variables plus haut).
+
+### Liste complete des endpoints
+
+| Methode | Chemin | Protection |
+| --- | --- | --- |
+| GET | `/health` | aucune (health-check) |
+| POST | `/api/auth/register` | aucune, rate-limitee |
+| POST | `/api/auth/login` | aucune, rate-limitee |
+| POST | `/api/auth/refresh` | aucune (refresh token dans le body), rate-limitee |
+| POST | `/api/auth/logout` | aucune (refresh token dans le body), idempotente |
+| GET | `/api/auth/me` | `authenticate` (Bearer access token) |
+| GET | `/api/items` | aucune — liste paginee + filtre `label` + tri `label`/`createdAt` |
+| GET | `/api/items/:id` | aucune |
+| POST | `/api/items` | aucune |
+| PATCH | `/api/items/:id` | aucune (mise a jour partielle) |
+| DELETE | `/api/items/:id` | `authenticate` + `requireRole(Role.admin)` |
+| GET | `/api/openapi.json` | aucune, desactivable via `ENABLE_DOCS` |
+| GET | `/api/docs` | aucune, desactivable via `ENABLE_DOCS` |
+
+### Pour un nouveau projet : ajouter une ressource CRUD
+
+`items` (module + modele `Item`) est l'exemple vivant a suivre. Pour une
+nouvelle ressource `widget` :
+
+1. **Modele Prisma** : ajoute `model Widget { ... }` a `prisma/schema.prisma`,
+   puis `npm run migrate:dev --workspace apps/api -- --name add_widget` et
+   committe le dossier de migration genere.
+2. **Schemas Zod** (`modules/widgets/widgets.schemas.ts`) : `createWidgetSchema`,
+   `updateWidgetSchema` (= `createWidgetSchema.partial()`, voir la
+   justification PATCH vs PUT dans `lib/crud/createCrudRouter.ts`), et un
+   schema pour l'id (`z.uuid()` ou equivalent).
+3. **Config partagee** (`modules/widgets/widgets.config.ts`, sur le modele de
+   `items.config.ts`) : `filterableFields`, `sortableFields`, `defaultSort`,
+   `pageSize` — reutilisee a la fois par le routeur ET par la doc OpenAPI.
+4. **Routeur** (`modules/widgets/widgets.routes.ts`) : appelle
+   `createCrudRouter({ delegate: prisma.widget, createSchema, updateSchema,
+   idSchema, toWhereUnique: (id) => ({ id }), ...config })` — voir le
+   mini-exemple deja commente en tete de `lib/crud/createCrudRouter.ts`.
+   Protege une action au besoin via `middlewares: { delete: [authenticate,
+   requireRole(Role.admin)] }` (ou tout autre role).
+5. **Montage** dans `src/app.ts` : `app.use("/api", widgetsRouter)`.
+6. **Doc OpenAPI** (`src/lib/openapi/document.ts`) : copie le bloc « ITEMS
+   (ressource DEMO) » en l'adaptant a `widgets` (memes schemas et config qu'aux
+   etapes 2-3, voir le commentaire « COMMENT AJOUTER UNE NOUVELLE RESSOURCE »
+   en tete de ce fichier) — 5 `registerPath()`, aucune modification de
+   `registry.ts`/`schemas.ts` necessaire sauf nouveau schema de reponse partage.
+
+### Pour un nouveau projet : ajouter un role
+
+1. Etends `enum Role` dans `prisma/schema.prisma` (ex. ajoute `editor`), puis
+   genere la migration (`npm run migrate:dev --workspace apps/api -- --name
+   add_editor_role`).
+2. Utilise-le immediatement via `requireRole(Role.editor)` (ou combine
+   `requireRole(Role.admin, Role.editor)`) — **aucune modification** de
+   `middleware/requireRole.ts` n'est necessaire, il n'a aucun role en dur.
+3. Pour un besoin de permissions plus fines qu'un simple role (ex. « peut
+   supprimer MAIS pas creer »), voir le commentaire dans
+   `lib/crud/types.ts`/`middleware/requireRole.ts` qui documente la voie
+   d'evolution vers une table `role -> permissions[]` + `requirePermission(...)`
+   (non implementee, volontairement, pour rester simple par defaut).
+
+### Pour un nouveau projet : ajouter un endpoint protege
+
+```ts
+import { authenticate } from "../../middleware/authenticate.js";
+import { requireRole } from "../../middleware/requireRole.js";
+import { Role } from "@prisma/client";
+
+router.post(
+  "/ma-route-sensible",
+  authenticate,                 // 401 si pas de token / token invalide
+  requireRole(Role.admin),      // 403 si role insuffisant (optionnel)
+  validate({ body: monSchema }), // 400 si body invalide
+  asyncHandler(async (req, res) => {
+    // req.user.id / req.user.role disponibles et types (voir types/express.d.ts)
+  }),
+);
+```
+
+L'ordre (`authenticate` → `requireRole` → `validate` → handler) est celui
+utilise partout dans le code existant (voir `modules/items/items.routes.ts`).
 
 ---
 
@@ -190,10 +443,20 @@ Equivalents npm : `npm run lint`, `npm run typecheck`, `npm run test`, `npm run 
 `.github/workflows/ci.yml` s'execute sur chaque push et pull request. Trois
 groupes de jobs :
 
-1. **`api`** : lint, type-check, tests, `prisma validate`, puis applique les
+1. **`api`** : lint, type-check, `prisma validate`, puis applique les
    migrations sur une **base Postgres ephemere** (service GitHub Actions) —
-   deux fois de suite, pour prouver leur idempotence — et verifie qu'aucune
-   migration n'est en attente (`prisma migrate status`).
+   deux fois de suite, pour prouver leur idempotence — verifie qu'aucune
+   migration n'est en attente (`prisma migrate status`), **puis** lance les
+   tests (unitaires + integration, voir [§7](#tester)) contre cette meme
+   base **deja migree**. Le job definit aussi deux secrets JWT de test
+   (valeurs jetables, jamais des GitHub Secrets, meme esprit que
+   `ci_user`/`ci_password`) pour que les tests d'integration d'auth puissent
+   reellement signer des tokens.
+   > Les migrations sont volontairement executees **avant** les tests
+   > (reordonnancement introduit a l'etape 7 du boilerplate) : les tests
+   > d'integration font de vraies requetes Prisma et ont besoin que le
+   > schema existe deja. Le service Postgres existait deja dans ce job ; ce
+   > reordonnancement est la seule modification apportee a `ci.yml`.
 2. **`web`** : lint, type-check, tests, `next build` (avec une valeur factice
    de `NEXT_PUBLIC_API_URL`, seule la reussite du build est verifiee ici).
 3. **`scripts-and-caddy`** : verifie la syntaxe de tous les scripts bash
@@ -456,6 +719,10 @@ run migrate:deploy`), pour garantir que le schema applique correspond
   sans intervention manuelle**. Prefere des migrations additives et des
   suppressions en deux temps (deploie d'abord le code qui n'utilise plus la
   colonne, supprime la colonne dans une migration ulterieure).
+- **Seed optionnel** (`apps/api/prisma/seed.ts`) : non appele par
+  `migrate.sh`/`deploy.sh`/le Dockerfile — a executer manuellement une seule
+  fois par environnement ou un compte admin est necessaire (voir
+  [Creer un compte administrateur](#creer-un-compte-administrateur)).
 
 ---
 
@@ -543,13 +810,19 @@ de router sans interruption pendant toute l'operation.
 - [ ] `docker-compose.yml` / `docker-compose.dev.yml` : noms de conteneurs
       (`container_name`, derives de `PROJECT_NAME`), ports par defaut
 - [ ] `apps/api/prisma/schema.prisma` : remplace le modele `Item` par ton
-      vrai schema de donnees, regenere les migrations
-      (`npm run migrate:dev --workspace apps/api`)
-- [ ] `apps/api/src/` : remplace `routes/items.ts` par tes vraies routes ;
-      garde `routes/health.ts` tel quel (utilise par les health-checks)
+      vrai schema de donnees (garde `User`/`RefreshToken`/`Role`, reutilisables),
+      regenere les migrations (`npm run migrate:dev --workspace apps/api`)
+- [ ] `apps/api/src/modules/items/` : remplace par tes vraies ressources —
+      voir [Ajouter une ressource CRUD](#pour-un-nouveau-projet--ajouter-une-ressource-crud) ;
+      garde `modules/auth/`, `lib/`, `middleware/`, `config/`, `routes/health.ts`
+      tels quels (reutilisables, voir [§7](#api--authentification-roles-crud-generique-et-documentation-appsapi))
+- [ ] `apps/api` : genere et definis `JWT_ACCESS_SECRET`/`JWT_REFRESH_SECRET`
+      (≥32 caracteres, distincts) avant toute mise en prod avec l'auth
+      active — voir l'encadre de vigilance section [§7](#variables-denvironnement-de-lapi)
 - [ ] `apps/web/src/app/page.tsx` : remplace par ta vraie page d'accueil
 - [ ] GitHub Secrets (voir tableau plus haut) : a recreer integralement pour
-      chaque nouveau repo/projet
+      chaque nouveau repo/projet — ajoute `JWT_ACCESS_SECRET`/`JWT_REFRESH_SECRET`
+      si tu geres les secrets applicatifs de l'API par le meme mecanisme
 - [ ] `DOMAIN`, `API_DOMAIN`, `ACME_EMAIL` : domaines reels du projet (DNS a
       pointer vers le VPS avant le premier deploiement, voir [Reverse proxy
       & HTTPS](#reverse-proxy--https-caddy)) — et revalide `NEXT_PUBLIC_API_URL`/
@@ -601,4 +874,25 @@ login` correspondante deviennent inutiles.
   (`ufw`, ports 80/443 uniquement) n'a pas bloque un acces dont tu as besoin,
   et que `NEXT_PUBLIC_API_URL`/`API_CORS_ORIGIN` correspondent bien au
   routage Caddy reel (voir l'encadre d'attention, section GitHub Secrets).
+- **`JWT_ACCESS_SECRET`/`JWT_REFRESH_SECRET` non definies par defaut en
+  prod** (`docker-compose.yml`) : l'API demarre et `/health` reste vert sans
+  elles, mais `/api/auth/*` echoue tant qu'elles ne sont pas ajoutees au
+  `.env`/GitHub Secrets de prod (voir l'encadre de vigilance section
+  [§7](#variables-denvironnement-de-lapi)). Choix assume pour ne jamais
+  casser un deploiement existant qui n'utilise pas encore l'auth — a
+  **valider manuellement avant toute mise en prod avec l'auth activee**.
+- **`ENABLE_DOCS`** est desactivee par defaut en production (voir
+  [§7](#documentation-swagger--openapi)) : `/api/docs`/`/api/openapi.json`
+  renverront 404 tant que la variable n'est pas explicitement mise a `true`
+  — comportement voulu, a valider si tu veux exposer la doc en prod.
+- **`package.json#prisma` (bloc `seed`)** : Prisma signale ce format comme
+  deprecie a partir de Prisma 7 (migration recommandee vers un fichier
+  `prisma.config.ts`) — non bloquant a ce jour (Prisma 6.x utilise), a
+  surveiller lors d'une future montee de version de `prisma`/`@prisma/client`.
+- **429 (rate-limit) non couvert par les tests automatises** (`auth.test.ts`) :
+  declencher reellement `RATE_LIMIT_MAX` (100 par defaut) couterait ~100
+  requetes par run de test ; verifie manuellement si besoin en abaissant
+  temporairement `RATE_LIMIT_MAX` (voir smoke-test dans l'historique des
+  etapes du boilerplate, ou reproduis avec `for i in $(seq 1 105); do curl
+  -s -o /dev/null -w "%{http_code}\n" -X POST .../api/auth/login ...; done`).
 # template_DNAP

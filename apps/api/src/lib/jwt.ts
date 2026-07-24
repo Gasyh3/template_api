@@ -34,12 +34,27 @@ function isRole(value: unknown): value is Role {
 
 export function signAccessToken(payload: AccessTokenPayload): string {
   const secret = requireSecret(env.JWT_ACCESS_SECRET, "JWT_ACCESS_SECRET");
-  return jwt.sign(payload, secret, { expiresIn: env.JWT_ACCESS_TTL as jwt.SignOptions["expiresIn"] });
+  // jti : identifiant unique par token (voir signRefreshToken ci-dessous
+  // pour la raison imperative sur le refresh ; ajoute ici aussi par
+  // coherence/tracabilite, meme si l'access token n'est pas stocke en base).
+  return jwt.sign({ ...payload, jti: crypto.randomUUID() }, secret, {
+    expiresIn: env.JWT_ACCESS_TTL as jwt.SignOptions["expiresIn"],
+  });
 }
 
 export function signRefreshToken(payload: RefreshTokenPayload): string {
   const secret = requireSecret(env.JWT_REFRESH_SECRET, "JWT_REFRESH_SECRET");
-  return jwt.sign(payload, secret, { expiresIn: env.JWT_REFRESH_TTL as jwt.SignOptions["expiresIn"] });
+  // jti OBLIGATOIRE ici : `iat`/`exp` de jsonwebtoken n'ont qu'une precision
+  // a la SECONDE. Sans claim supplementaire, deux refresh tokens emis pour
+  // le meme utilisateur dans la meme seconde (ex. register puis login
+  // immediat, deux onglets, retry client) auraient un payload {sub, iat,
+  // exp} identique -> exactement le meme JWT -> le meme hashRefreshToken()
+  // -> violation de la contrainte UNIQUE sur refresh_tokens.token_hash
+  // (constate en test d'integration, voir __tests__/auth.test.ts). Le jti
+  // garantit un JWT distinct a chaque emission, quelle que soit la cadence.
+  return jwt.sign({ ...payload, jti: crypto.randomUUID() }, secret, {
+    expiresIn: env.JWT_REFRESH_TTL as jwt.SignOptions["expiresIn"],
+  });
 }
 
 export function verifyAccessToken(token: string): AccessTokenPayload {
